@@ -87,9 +87,13 @@ const assetsProvador = {
   2: { modelo3D: 'modelos-3d/02-VG-H00135.glb' },
   3: { modelo3D: 'modelos-3d/03-OXFOUR-LUX-SDM2018.glb' },
   5: { modelo3D: 'modelos-3d/05-VG-JC-84026.glb' },
-  6: { modelo3D: 'modelos-3d/06-VG-JC-1201.glb' },
+  6: {
+    modelo3D: 'modelos-3d/06-VG-JC-1201.glb',
+    modelo3DGrau: 'modelos-3d/06-VG-JC-1201-2.glb'
+  },
   7: { modelo3D: 'modelos-3d/07-VG-OM2511.glb' },
   10: { modelo3D: 'modelos-3d/10-OXFOUR-LUX-HR-MM-1007.glb' },
+  12: { modelo3D: 'modelos-3d/12-VG-91226.glb' },
   25: { modelo3D: 'modelos-3d/25-KAZUALY-LUX-SDA-3018.glb' },
   26: { modelo3D: 'modelos-3d/26-VG-ZS-1162.glb' },
   29: { modelo3D: 'modelos-3d/29-VG-YY-6131.glb' },
@@ -846,7 +850,8 @@ const tryOn = {
   visibleTempleSide: 0,
   threeLoading: null,
   threeLoadingPath: null,
-  modelReady: false
+  modelReady: false,
+  clipOnEnabled: true
 };
 
 function tryOnEls() {
@@ -858,8 +863,42 @@ function tryOnEls() {
     permissionPanel: document.getElementById('tryon-permission'),
     retryBtn: document.getElementById('tryon-retry'),
     captureBtn: document.getElementById('tryon-capture'),
+    clipToggle: document.getElementById('tryon-clip-toggle'),
     stage: document.getElementById('tryon-stage')
   };
+}
+
+function getActiveTryOnModelPath() {
+  if (!currentProduct) return null;
+  return currentProduct.modelo3DGrau && !tryOn.clipOnEnabled
+    ? currentProduct.modelo3DGrau
+    : currentProduct.modelo3D;
+}
+
+function updateTryOnClipToggle() {
+  const { clipToggle } = tryOnEls();
+  if (!clipToggle) return;
+  const isClipOn = Boolean(currentProduct?.modelo3DGrau);
+  clipToggle.hidden = !isClipOn;
+  clipToggle.setAttribute('aria-pressed', String(tryOn.clipOnEnabled));
+  clipToggle.classList.toggle('is-degree', !tryOn.clipOnEnabled);
+  const label = clipToggle.querySelector('.tryon-clip-label');
+  if (label) label.textContent = tryOn.clipOnEnabled ? 'Modo solar' : 'Modo de grau';
+}
+
+function toggleTryOnClipMode() {
+  if (!currentProduct?.modelo3DGrau) return;
+  tryOn.clipOnEnabled = !tryOn.clipOnEnabled;
+  tryOn.smoothed = null;
+  if (tryOn.glassesModel) tryOn.glassesModel.visible = false;
+  if (tryOn.faceOccluder) tryOn.faceOccluder.visible = false;
+  tryOn.threeRenderer?.clear();
+  updateTryOnClipToggle();
+  setTryOnStatus(
+    `Carregando o modelo no ${tryOn.clipOnEnabled ? 'modo solar' : 'modo de grau'}…`,
+    'loading'
+  );
+  ensureThreeModel();
 }
 
 function setTryOnStatus(message, kind = 'info') {
@@ -879,8 +918,10 @@ function openTryOn(productId, triggerEl = null) {
   tryOn.faceOccluderInitialized = false;
   tryOn.nearSideDirection = 0;
   tryOn.visibleTempleSide = 0;
+  tryOn.clipOnEnabled = true;
   closeModal('product-modal');
   document.getElementById('tryon-product-name').textContent = currentProduct.nome;
+  updateTryOnClipToggle();
   openModal('tryon-modal', triggerEl);
   startTryOn();
 }
@@ -910,10 +951,10 @@ async function startTryOn() {
 
   tryOn.overlays = {};
   setTryOnStatus(
-    currentProduct?.modelo3D
+    getActiveTryOnModelPath()
       ? 'Solicitando acesso à câmera…'
       : 'Modelo 3D não disponível ainda.',
-    currentProduct?.modelo3D ? 'loading' : 'warn'
+    getActiveTryOnModelPath() ? 'loading' : 'warn'
   );
 
   try {
@@ -929,19 +970,19 @@ async function startTryOn() {
     video.srcObject = stream;
     await video.play().catch(() => {});
     setTryOnStatus(
-      currentProduct?.modelo3D
+      getActiveTryOnModelPath()
         ? 'Carregando o reconhecimento facial…'
         : 'Modelo 3D não disponível ainda.',
-      currentProduct?.modelo3D ? 'loading' : 'warn'
+      getActiveTryOnModelPath() ? 'loading' : 'warn'
     );
     ensureThreeModel();
     await ensureFaceLandmarker();
     if (isStale()) return; // usuário fechou durante o carregamento
     setTryOnStatus(
-      currentProduct?.modelo3D
+      getActiveTryOnModelPath()
         ? 'Posicione seu rosto dentro da área indicada.'
         : 'Modelo 3D não disponível ainda.',
-      currentProduct?.modelo3D ? 'info' : 'warn'
+      getActiveTryOnModelPath() ? 'info' : 'warn'
     );
     runTrackingLoop(session);
   } catch (error) {
@@ -1074,7 +1115,7 @@ function updateVisibleTempleSide(model, yaw, nearSideDirection) {
 }
 
 async function ensureThreeModel() {
-  const modelPath = currentProduct?.modelo3D;
+  const modelPath = getActiveTryOnModelPath();
   if (!modelPath) return false;
   if (tryOn.modelReady && tryOn.glassesModelPath === modelPath) return true;
   if (tryOn.threeLoading && tryOn.threeLoadingPath === modelPath) return tryOn.threeLoading;
@@ -1103,7 +1144,7 @@ async function ensureThreeModel() {
     const gltf = await new Promise((resolve, reject) => {
       new GLTFLoader().load(modelPath, resolve, undefined, reject);
     });
-    if (!tryOn.active || currentProduct?.modelo3D !== modelPath) return false;
+    if (!tryOn.active || getActiveTryOnModelPath() !== modelPath) return false;
     const model = gltf.scene;
     const bounds = new three.Box3().setFromObject(model);
     const size = bounds.getSize(new three.Vector3());
@@ -1220,7 +1261,7 @@ function runTrackingLoop(session) {
       const landmarks = chooseClosestFace(result.faceLandmarks, canvas.width, canvas.height);
 
       if (landmarks) {
-        if (!currentProduct?.modelo3D) {
+        if (!getActiveTryOnModelPath()) {
           setTryOnStatus('Modelo 3D não disponível ainda.', 'warn');
         } else {
           setTryOnStatus('Rosto detectado — mova a cabeça devagar para ver de outros ângulos.', 'success');
@@ -1231,7 +1272,7 @@ function runTrackingLoop(session) {
         if (tryOn.faceOccluder) tryOn.faceOccluder.visible = false;
         tryOn.threeRenderer?.clear();
         setTryOnStatus(
-          currentProduct?.modelo3D
+          getActiveTryOnModelPath()
             ? 'Não foi possível detectar seu rosto. Ajuste a iluminação e centralize o rosto.'
             : 'Modelo 3D não disponível ainda.',
           'warn'
@@ -1514,7 +1555,7 @@ function drawGlasses(ctx, landmarks, width, height) {
   const angleKey = pickAngleKey(faceTurn);
   const overlay = tryOn.overlays[angleKey];
   const has3DModel = tryOn.modelReady && tryOn.glassesModel &&
-    currentProduct?.modelo3D === tryOn.glassesModelPath;
+    getActiveTryOnModelPath() === tryOn.glassesModelPath;
   if (!overlay && !has3DModel) return;
 
   const targetHeight = overlay ? targetWidth * (overlay.height / overlay.width) : targetWidth * 0.42;
@@ -1627,6 +1668,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('empty-clear')?.addEventListener('click', clearAllFilters);
   document.getElementById('tryon-capture')?.addEventListener('click', capturePhoto);
   document.getElementById('tryon-retry')?.addEventListener('click', startTryOn);
+  document.getElementById('tryon-clip-toggle')?.addEventListener('click', toggleTryOnClipMode);
 
   // O link do botão flutuante usa o mesmo telefone/mensagem definidos em CONFIG.
   const whatsappFloat = document.getElementById('whatsapp-float');
