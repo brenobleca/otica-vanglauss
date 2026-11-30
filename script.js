@@ -1083,7 +1083,7 @@ function createTempleIndexVariants(mesh, three, size) {
   if (!leftTempleIndices.length || !rightTempleIndices.length) return null;
   const IndexArray = sourceIndices.constructor;
   return {
-    full: new IndexArray(sourceIndices),
+    front: new IndexArray(frameIndices),
     left: new IndexArray([...frameIndices, ...leftTempleIndices]),
     right: new IndexArray([...frameIndices, ...rightTempleIndices]),
     currentSide: null
@@ -1106,7 +1106,7 @@ function updateVisibleTempleSide(model, yaw, nearSideDirection) {
       ? variants.left
       : tryOn.visibleTempleSide > 0
         ? variants.right
-        : variants.full;
+        : variants.front;
     object.geometry.index.array.set(indices);
     object.geometry.index.needsUpdate = true;
     object.geometry.setDrawRange(0, indices.length);
